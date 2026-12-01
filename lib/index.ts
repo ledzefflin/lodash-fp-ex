@@ -1,4 +1,9 @@
-import {
+// lodash/fp 는 CommonJS 모듈이다.
+// Node 네이티브 ESM 에서는 'lodash/fp' (디렉터리 import) 가 실패하고, 확장자를 붙여도
+// named import 는 지원되지 않으므로 'lodash/fp.js' 의 default import 후 구조분해한다.
+import fpModule from 'lodash/fp.js';
+
+const {
   concat,
   isNil,
   isString,
@@ -28,10 +33,9 @@ import {
   includes,
   snakeCase,
   forEach,
-  getOr as _getOr,
   isArrayLike,
   keys,
-} from 'lodash/fp';
+} = fpModule;
 import type {
   LodashMap,
   LodashForEach,
@@ -1174,26 +1178,82 @@ const isFalsy = <T>(arg: T): boolean =>
  */
 const isTruthy = <T>(arg: T): boolean => !isFalsy(arg);
 
+/** 'a[0].b' → 'a.0.b' (bracket 표기를 dot 표기로 정규화) */
+type DotPath<P extends string> = P extends `${infer A}[${infer N}]${infer B}`
+  ? DotPath<`${A}.${N}${B}`>
+  : P extends `.${infer R}`
+    ? R
+    : P;
+
+/** 배열이면 요소 타입, 아니면 K 키의 값 타입 (일치하지 않으면 never) */
+type Step<T, K extends string> = T extends readonly (infer V)[]
+  ? K extends `${number}`
+    ? V
+    : never
+  : K extends keyof T
+    ? T[K]
+    : never;
+
+/** 'a.b.c' 경로의 값 타입을 객체 타입으로부터 추론 (null/undefined 는 건너뛰며 합쳐진다) */
+type PathValue<T, P extends string> = P extends `${infer K}.${infer R}`
+  ? PathValue<NonNullable<Step<NonNullable<T>, K>>, R>
+  : Step<NonNullable<T>, P>;
+
+/** getOr 의 결과: 경로 값에서 null/undefined 를 제외하고 기본값 타입과 합친다 */
+type GetOrResult<T, P extends string, D> =
+  | NonNullable<PathValue<T, DotPath<P>>>
+  | D;
+
+type TgetOr = {
+  /**
+   * 배열 경로(['a', 0, 'b'])는 값 타입을 정적으로 추론할 수 없어 any 로 반환한다.
+   * 타입 추론이 필요하면 문자열 경로('a.0.b')를 사용한다.
+   */
+  <D>(
+    defaultValue: D,
+    path: readonly (string | number)[],
+    object: object | null | undefined,
+  ): any;
+  <D, T extends object, P extends string>(
+    defaultValue: D,
+    path: P,
+    object: T | null | undefined,
+  ): GetOrResult<T, P, D>;
+  <D, P extends string>(
+    defaultValue: D,
+    path: P,
+  ): <T extends object>(object: T | null | undefined) => GetOrResult<T, P, D>;
+  <D>(
+    defaultValue: D,
+  ): {
+    <P extends string, T extends object>(
+      path: P,
+      object: T | null | undefined,
+    ): GetOrResult<T, P, D>;
+    <P extends string>(
+      path: P,
+    ): <T extends object>(
+      object: T | null | undefined,
+    ) => GetOrResult<T, P, D>;
+  };
+};
+
 /**
  * getOr override
  *
- * getOr의 반환값이 null인 경우, 기본값 반환되게 수정한 버전
- * circular dependency 때문에 closure로 작성
+ * getOr의 반환값이 null인 경우, 기본값 반환되게 수정한 버전\
+ * 경로(path)는 'a.b.c', 'a[0].b' 형태의 문자열이며, 값 타입은 경로로부터 추론된다.
+ *
+ * @param {any} defaultValue 값이 null/undefined 인 경우 반환할 기본값
+ * @param {string} path 속성 경로
+ * @param {object} target 대상 객체
+ * @returns {any} 경로의 값 또는 기본값
  */
-const getOr = (({ curry, _getOr }) => {
-  const __getOr = curry(
-    <T extends object, K extends keyof T>(
-      defaultValue: T[K],
-      path: string,
-      target: T,
-    ) => {
-      const value = isNil(target) ? target : get(path, target);
+const getOr: TgetOr = curry((defaultValue: any, path: string, target: any) => {
+  const value = isNil(target) ? target : get(path, target);
 
-      return isNil(value) ? defaultValue : value;
-    },
-  );
-  return __getOr as typeof _getOr;
-})({ curry, _getOr });
+  return isNil(value) ? defaultValue : value;
+});
 
 /**
  * ms 시간동안 대기

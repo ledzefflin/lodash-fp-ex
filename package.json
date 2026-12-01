@@ -35,11 +35,13 @@
     "u": "pnpm up --interactive --latest",
     "dev": "vp pack --watch",
     "typecheck": "tsc --noEmit",
-    "prepublishOnly": "pnpm run typecheck && pnpm run build && pnpm test",
+    "prepublishOnly": "pnpm run verify",
     "clean": "rimraf ./node_modules dist",
     "test:watch": "vp test watch",
     "bench": "vp pack && node bench/run.mjs",
-    "bench:clone": "node bench/clone.mjs"
+    "bench:clone": "node bench/clone.mjs",
+    "test:dist": "pnpm build && node scripts/smoke.mjs && tsc -p test/consumer/tsconfig.node16.json && tsc -p test/consumer/tsconfig.bundler.json",
+    "verify": "pnpm typecheck && pnpm test && pnpm test:dist"
   },
   "devDependencies": {
     "@types/lodash": "^4.17.15",
