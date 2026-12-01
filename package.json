@@ -68,7 +68,7 @@
     "./package.json": "./package.json"
   },
   "sideEffects": false,
-  "packageManager": "pnpm@10.28.0",
+  "packageManager": "pnpm@12.25.1",
   "engines": {
     "node": "^22.18.0 || ^24.11.0 || >=26.0.0",
     "pnpm": ">=10"
