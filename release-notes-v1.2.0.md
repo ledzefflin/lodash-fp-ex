@@ -22,6 +22,7 @@
 - 커리 함수 타입을 `ts-toolbelt` 없이 직접 구현해 **제네릭이 보존**됩니다 (콜백 인자/반환 타입 자동 추론, 부분 적용도 추론)
 - 공개 타입에서 `unknown` / `never` 제거
 - `findAsync`, `findKeyAsync`, `key`는 반환 타입에 **`| undefined`를 명시**
+- **`getOr` 경로 타입 추론** — 문자열 경로(`'p.n'`, `'a[0].b'`)로부터 값 타입을 추론합니다. 결과 타입은 `경로 값(null/undefined 제외) | 기본값 타입`이며, 부분 적용(커링) 형태도 컴파일됩니다 (기존 `lodash/fp` 타입은 `getOr('d')('p.n')(u)` 형태에서 컴파일 실패). 배열 경로(`['p', 'n']`)는 `any`를 반환합니다
 - `ts-toolbelt` 의존성 제거
 
 ### ⚡ 성능
@@ -105,6 +106,7 @@ This release adds 5 async functions, greatly improves type inference, optimizes 
 - Curried function types are now hand-written (no `ts-toolbelt`), so **generics are preserved** (callback parameter/return types are inferred, including partial application)
 - `unknown` / `never` removed from the public types
 - `findAsync`, `findKeyAsync`, and `key` now spell out **`| undefined`** in their return types
+- **`getOr` path type inference** — the value type is inferred from a string path (`'p.n'`, `'a[0].b'`). The result type is `path value (excluding null/undefined) | default value type`, and partially applied (curried) forms compile too (the existing `lodash/fp` types fail on `getOr('d')('p.n')(u)`). Array paths (`['p', 'n']`) return `any`
 - `ts-toolbelt` dependency removed
 
 ### ⚡ Performance
