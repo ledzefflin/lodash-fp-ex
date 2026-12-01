@@ -748,6 +748,19 @@ fp.getOr('def', 'a.b', { a: { b: 1 } }); // => 1
 fp.getOr('def', 'a.b', null); // => 'def'
 ```
 
+**TypeScript**: 문자열 경로(`'a.b'`, `'a[0].b'`)로부터 값 타입이 추론되고, 부분 적용(커링) 형태도 컴파일됩니다. 결과 타입은 `경로 값(null/undefined 제외) | 기본값 타입` 입니다.
+
+```ts
+type User = { p?: { n?: string | null }; age: number };
+declare const u: User;
+
+fpEx.getOr('d', 'p.n', u); // string
+fpEx.getOr('d')('p.n')(u); // string
+fpEx.getOr(0, 'p.n', u); // string | number
+```
+
+> 배열 경로(`['p', 'n']`)는 값 타입을 정적으로 추론할 수 없어 `any`를 반환합니다. 타입 추론이 필요하면 문자열 경로를 사용하세요.
+
 ### 문자열
 
 #### pascalCase
@@ -895,6 +908,8 @@ pnpm install
 pnpm test           # 단위 + 타입 테스트 (vp test run)
 pnpm test:watch
 pnpm typecheck      # tsc --noEmit
+pnpm test:dist      # 빌드 결과물(dist)을 Node ESM/CJS 로 실제 실행 + 소비자 타입 검사
+pnpm verify         # typecheck + test + test:dist (배포 전 확인)
 pnpm build          # vp pack → dist/
 pnpm bench          # 성능 벤치마크
 pnpm bench:clone    # 복사 방식 비교 벤치마크

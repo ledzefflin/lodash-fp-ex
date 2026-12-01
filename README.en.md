@@ -748,6 +748,19 @@ fp.getOr('def', 'a.b', { a: { b: 1 } }); // => 1
 fp.getOr('def', 'a.b', null); // => 'def'
 ```
 
+**TypeScript**: the value type is inferred from a string path (`'a.b'`, `'a[0].b'`), and partially applied (curried) forms compile too. The result type is `path value (excluding null/undefined) | default value type`.
+
+```ts
+type User = { p?: { n?: string | null }; age: number };
+declare const u: User;
+
+fpEx.getOr('d', 'p.n', u); // string
+fpEx.getOr('d')('p.n')(u); // string
+fpEx.getOr(0, 'p.n', u); // string | number
+```
+
+> Array paths (`['p', 'n']`) cannot be inferred statically and return `any`. Use a string path if you need type inference.
+
 ### Strings
 
 #### pascalCase
@@ -895,6 +908,8 @@ pnpm install
 pnpm test           # unit + type tests (vp test run)
 pnpm test:watch
 pnpm typecheck      # tsc --noEmit
+pnpm test:dist      # run the built dist in real Node ESM/CJS + consumer type check
+pnpm verify         # typecheck + test + test:dist (pre-publish check)
 pnpm build          # vp pack → dist/
 pnpm bench          # performance benchmark
 pnpm bench:clone    # copy strategy benchmark
