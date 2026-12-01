@@ -22,6 +22,7 @@
 - 커리 함수 타입을 `ts-toolbelt` 없이 직접 구현해 **제네릭이 보존**됩니다 (콜백 인자/반환 타입 자동 추론, 부분 적용도 추론)
 - 공개 타입에서 `unknown` / `never` 제거
 - `findAsync`, `findKeyAsync`, `key`는 반환 타입에 **`| undefined`를 명시**
+- **`getOr`가 문자열 경로로 값 타입을 추론**합니다 (`'a.b'`, `'a[0].b'`). 결과 타입은 `경로 값(null/undefined 제외) | 기본값 타입`이며, 부분 적용 형태(`getOr('d')('p.n')(obj)`, `getOr('d', 'p.n')(obj)`)도 컴파일됩니다. 배열 경로(`['a', 0, 'b']`)는 기존처럼 `any`를 반환합니다
 - `ts-toolbelt` 의존성 제거
 
 ### ⚡ 성능
@@ -45,8 +46,10 @@
 ### 🛠 빌드 / 개발 환경
 
 - 패키징을 `tsc` + `babel`에서 **Vite+ (`vp pack`)** 로 교체 — ESM(`index.mjs`), CJS(`index.cjs`), 타입(`index.d.mts` / `index.d.cts`)을 `dist/`로 생성
-- 테스트를 mocha/chai에서 **Vitest (`vp test`)** 로 이전, 단위 테스트 + 타입 테스트(`*.test-d.ts`) 108개
-- 패키지 매니저를 **pnpm**으로 통일 (`packageManager`, `engines` 명시)
+- ESM 번들이 Node 네이티브 ESM에서 바로 동작하도록 `lodash/fp.js`를 명시적으로 import
+- 테스트를 mocha/chai에서 **Vitest (`vp test`)** 로 이전, 단위 테스트 + 타입 테스트(`*.test-d.ts`) 114개
+- 배포 결과물 검증 추가: `pnpm test:dist`가 빌드된 `dist/`를 실제 Node ESM / CJS 환경에서 실행하고, 공개 타입을 `node16` / `bundler` 해석으로 컴파일합니다. `prepublishOnly`가 이를 포함한 `pnpm verify`를 실행합니다
+- 패키지 매니저를 **pnpm**으로 통일 (`packageManager`, `engines` 명시), pnpm 12로 업데이트
 
 ---
 
@@ -81,7 +84,17 @@ fp.reduceAsync(async (acc, v) => [...acc, await f(v)], [], arr);
 
 번들이 `dist/`로 이동하고 `exports`가 추가되어 `lodash-fp-ex/index` 같은 **깊은 경로 import는 더 이상 동작하지 않습니다.** 패키지 루트(`import fpEx from 'lodash-fp-ex'`)만 사용하세요. 타입 해석에는 `moduleResolution`이 `node16` / `nodenext` / `bundler`인 환경을 권장합니다.
 
-#### 6. 동작 요구사항
+#### 6. `getOr` — 문자열 경로의 반환 타입이 구체화됨
+
+이전에는 문자열 경로의 결과가 사실상 `any`였지만, 이제 객체 타입에서 추론한 값 타입이 됩니다. 결과를 다른 타입으로 다루던 TypeScript 코드는 컴파일 오류가 날 수 있습니다. 런타임 동작은 같습니다.
+
+```ts
+const u = { p: { n: 'kim' as string | null } };
+fpEx.getOr('d', 'p.n', u); // string (이전: any)
+fpEx.getOr(0, 'p.n', u);   // string | number
+```
+
+#### 7. 동작 요구사항
 
 - Node.js `^22.18 || ^24.11 || >=26` (개발/테스트 기준)
 
@@ -105,6 +118,7 @@ This release adds 5 async functions, greatly improves type inference, optimizes 
 - Curried function types are now hand-written (no `ts-toolbelt`), so **generics are preserved** (callback parameter/return types are inferred, including partial application)
 - `unknown` / `never` removed from the public types
 - `findAsync`, `findKeyAsync`, and `key` now spell out **`| undefined`** in their return types
+- **`getOr` infers the value type from a string path** (`'a.b'`, `'a[0].b'`). The result type is `path value (without null/undefined) | default value type`, and partially applied forms (`getOr('d')('p.n')(obj)`, `getOr('d', 'p.n')(obj)`) now compile. Array paths (`['a', 0, 'b']`) still return `any`
 - `ts-toolbelt` dependency removed
 
 ### ⚡ Performance
@@ -128,8 +142,10 @@ This release adds 5 async functions, greatly improves type inference, optimizes 
 ### 🛠 Build / development
 
 - Packaging moved from `tsc` + `babel` to **Vite+ (`vp pack`)** — emits ESM (`index.mjs`), CJS (`index.cjs`), and types (`index.d.mts` / `index.d.cts`) into `dist/`
-- Tests moved from mocha/chai to **Vitest (`vp test`)**: 108 unit + type tests (`*.test-d.ts`)
-- Standardized on **pnpm** (`packageManager`, `engines`)
+- The ESM bundle imports `lodash/fp.js` explicitly so it runs directly under Node native ESM
+- Tests moved from mocha/chai to **Vitest (`vp test`)**: 114 unit + type tests (`*.test-d.ts`)
+- Published-output checks added: `pnpm test:dist` runs the built `dist/` under real Node ESM / CJS and compiles the public types with `node16` / `bundler` resolution. `prepublishOnly` runs `pnpm verify`, which includes it
+- Standardized on **pnpm** (`packageManager`, `engines`), now on pnpm 12
 
 ---
 
@@ -164,6 +180,16 @@ Changed from deep cloning to **a new array with shared elements**. The original 
 
 Bundles moved to `dist/` and `exports` was added, so **deep imports such as `lodash-fp-ex/index` no longer work.** Import from the package root only (`import fpEx from 'lodash-fp-ex'`). For type resolution, a `moduleResolution` of `node16` / `nodenext` / `bundler` is recommended.
 
-#### 6. Requirements
+#### 6. `getOr` — narrower return types for string paths
+
+With a string path the result used to be effectively `any`; it is now the value type inferred from the object type. TypeScript code that treated the result as some other type may stop compiling. Runtime behavior is unchanged.
+
+```ts
+const u = { p: { n: 'kim' as string | null } };
+fpEx.getOr('d', 'p.n', u); // string (before: any)
+fpEx.getOr(0, 'p.n', u);   // string | number
+```
+
+#### 7. Requirements
 
 - Node.js `^22.18 || ^24.11 || >=26` (development/testing baseline)
