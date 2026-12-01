@@ -1,0 +1,169 @@
+# v1.2.0
+
+[한국어](#한국어) | [English](#english)
+
+---
+
+## 한국어
+
+비동기 함수 5종 추가, 타입 추론 대폭 개선, 성능 최적화, 패키징을 Vite+로 교체한 릴리스입니다.
+
+> ⚠️ **이 릴리스에는 호환되지 않는 변경이 포함되어 있습니다.** `^1.1.x`에서 업데이트하는 경우 아래 [업그레이드 가이드](#업그레이드-가이드)를 먼저 확인하세요.
+
+### ✨ 새 기능
+
+- **`pipeAsync`** — `pipe`의 비동기 버전. 동기/비동기 함수를 섞어 연결하고, 이전 단계의 Promise는 resolve된 값이 다음 함수로 전달됩니다 (최대 8단계까지 타입 추론)
+- **`someAsync` / `everyAsync`** — 순차 실행, 결과가 정해지면 즉시 중단
+- **`findIndexAsync` / `findKeyAsync`** — 순차 실행, 첫 일치에서 중단 (없으면 각각 `-1` / `undefined`)
+- **README 재작성** — 한국어(기본) / 영어(`README.en.md`), 함수 스펙·유의사항·실전 유스케이스 추가
+
+### 🧩 TypeScript
+
+- 커리 함수 타입을 `ts-toolbelt` 없이 직접 구현해 **제네릭이 보존**됩니다 (콜백 인자/반환 타입 자동 추론, 부분 적용도 추론)
+- 공개 타입에서 `unknown` / `never` 제거
+- `findAsync`, `findKeyAsync`, `key`는 반환 타입에 **`| undefined`를 명시**
+- `ts-toolbelt` 의존성 제거
+
+### ⚡ 성능
+
+| 함수 | 개선 |
+| --- | --- |
+| `toCamelcase` 등 `transformObjectKey` 계열 (키 100개) | 1610µs → 143µs (약 11배, O(n²) 제거) |
+| `mapAsync` / `filterAsync` (100개) | 약 96µs → 16µs (약 5배) |
+| `mapWithKey` / `reduceWithKey` / `forEachWithKey` | 약 5µs → 0.3~0.7µs |
+| `removeByIndex` / `removeLast` | 7.8µs / 4.3µs → 0.34µs / 0.16µs |
+| `isFalsy`, `isNotEmpty`, `promisify` 등 | 약 3~30배 |
+
+- `.convert({ cap: false })`를 모듈 로드 시 1회로 hoist, 호출마다 생성하던 `pipe`/`cond` 제거
+- 벤치마크 스크립트 추가: `pnpm bench`, `pnpm bench:clone`
+
+### 🐛 버그 수정
+
+- `removeLast('abc')`가 문자열을 자르지 않고 원본을 반환하던 문제 수정 → `'ab'`
+- `reduceAsync` 타입이 런타임 동작과 맞지 않던 문제 수정
+
+### 🛠 빌드 / 개발 환경
+
+- 패키징을 `tsc` + `babel`에서 **Vite+ (`vp pack`)** 로 교체 — ESM(`index.mjs`), CJS(`index.cjs`), 타입(`index.d.mts` / `index.d.cts`)을 `dist/`로 생성
+- 테스트를 mocha/chai에서 **Vitest (`vp test`)** 로 이전, 단위 테스트 + 타입 테스트(`*.test-d.ts`) 108개
+- 패키지 매니저를 **pnpm**으로 통일 (`packageManager`, `engines` 명시)
+
+---
+
+### 업그레이드 가이드
+
+#### 1. `reduceAsync` — 콜백의 `acc`가 이제 resolve된 값입니다
+
+```js
+// before: acc 가 Promise 라서 매번 await 필요
+fp.reduceAsync(async (accP, v) => [...(await accP), await f(v)], [], arr);
+
+// after: lodash reduce 와 동일
+fp.reduceAsync(async (acc, v) => [...acc, await f(v)], [], arr);
+```
+
+`await accP`를 하던 기존 코드는 그대로 동작합니다. 단, TypeScript에서 `acc`를 `Promise<T>`로 선언했다면 `T`로 바꿔야 합니다.
+
+#### 2. `findAsync` — 순차 실행 + 에러 전파
+
+- 이제 **순차 실행**되며 첫 일치에서 중단합니다 (이전에는 전체를 병렬 실행).
+- 필터에서 던진 에러를 `undefined`로 삼키지 않고 **reject** 합니다. 이전 동작이 필요하면 `.catch`로 감싸세요.
+
+#### 3. `findAsync` / `findKeyAsync` / `key` — 반환 타입에 `undefined`
+
+일치 항목이 없을 수 있으므로 타입이 `... | undefined`가 되었습니다. 결과를 그대로 쓰던 TypeScript 코드는 `isNotNil` / `?.` 등으로 처리해야 컴파일됩니다.
+
+#### 4. `removeByIndex` / `removeLast` — 구조 공유
+
+깊은 복사 대신 **새 배열 + 요소 공유**로 바뀌었습니다. 원본 배열은 변경되지 않지만, 반환된 배열의 **요소 객체를 직접 수정하면 원본의 요소도 바뀝니다.** 요소를 고칠 때는 새 객체를 만드세요.
+
+#### 5. 패키지 구조 — `exports` 추가
+
+번들이 `dist/`로 이동하고 `exports`가 추가되어 `lodash-fp-ex/index` 같은 **깊은 경로 import는 더 이상 동작하지 않습니다.** 패키지 루트(`import fpEx from 'lodash-fp-ex'`)만 사용하세요. 타입 해석에는 `moduleResolution`이 `node16` / `nodenext` / `bundler`인 환경을 권장합니다.
+
+#### 6. 동작 요구사항
+
+- Node.js `^22.18 || ^24.11 || >=26` (개발/테스트 기준)
+
+---
+
+## English
+
+This release adds 5 async functions, greatly improves type inference, optimizes performance, and replaces the packaging toolchain with Vite+.
+
+> ⚠️ **This release contains breaking changes.** If you are upgrading from `^1.1.x`, read the [Upgrade Guide](#upgrade-guide) first.
+
+### ✨ New features
+
+- **`pipeAsync`** — the async version of `pipe`. Mix sync and async functions; a Promise from a step is resolved before the next function receives it (types inferred for up to 8 steps)
+- **`someAsync` / `everyAsync`** — sequential, stop as soon as the result is known
+- **`findIndexAsync` / `findKeyAsync`** — sequential, stop at the first match (`-1` / `undefined` when nothing matches)
+- **README rewrite** — Korean (default) and English (`README.en.md`) with function specs, caveats, and real-world use cases
+
+### 🧩 TypeScript
+
+- Curried function types are now hand-written (no `ts-toolbelt`), so **generics are preserved** (callback parameter/return types are inferred, including partial application)
+- `unknown` / `never` removed from the public types
+- `findAsync`, `findKeyAsync`, and `key` now spell out **`| undefined`** in their return types
+- `ts-toolbelt` dependency removed
+
+### ⚡ Performance
+
+| Function | Improvement |
+| --- | --- |
+| `transformObjectKey` family, e.g. `toCamelcase` (100 keys) | 1610µs → 143µs (~11x, O(n²) removed) |
+| `mapAsync` / `filterAsync` (100 items) | ~96µs → 16µs (~5x) |
+| `mapWithKey` / `reduceWithKey` / `forEachWithKey` | ~5µs → 0.3–0.7µs |
+| `removeByIndex` / `removeLast` | 7.8µs / 4.3µs → 0.34µs / 0.16µs |
+| `isFalsy`, `isNotEmpty`, `promisify`, etc. | ~3–30x |
+
+- `.convert({ cap: false })` is hoisted to module load; per-call `pipe` / `cond` creation removed
+- Benchmark scripts added: `pnpm bench`, `pnpm bench:clone`
+
+### 🐛 Bug fixes
+
+- `removeLast('abc')` returned the original string instead of truncating it → now `'ab'`
+- Fixed the `reduceAsync` type not matching its runtime behavior
+
+### 🛠 Build / development
+
+- Packaging moved from `tsc` + `babel` to **Vite+ (`vp pack`)** — emits ESM (`index.mjs`), CJS (`index.cjs`), and types (`index.d.mts` / `index.d.cts`) into `dist/`
+- Tests moved from mocha/chai to **Vitest (`vp test`)**: 108 unit + type tests (`*.test-d.ts`)
+- Standardized on **pnpm** (`packageManager`, `engines`)
+
+---
+
+### Upgrade Guide
+
+#### 1. `reduceAsync` — the callback's `acc` is now a resolved value
+
+```js
+// before: acc was a Promise, so you had to await it every time
+fp.reduceAsync(async (accP, v) => [...(await accP), await f(v)], [], arr);
+
+// after: same as lodash reduce
+fp.reduceAsync(async (acc, v) => [...acc, await f(v)], [], arr);
+```
+
+Existing code that did `await accP` keeps working. In TypeScript, however, change `acc: Promise<T>` to `acc: T`.
+
+#### 2. `findAsync` — sequential execution + error propagation
+
+- It now **runs sequentially** and stops at the first match (previously all predicates ran in parallel).
+- An error thrown by the predicate is no longer swallowed into `undefined`; the result **rejects**. Wrap it with `.catch` if you need the old behavior.
+
+#### 3. `findAsync` / `findKeyAsync` / `key` — `undefined` in return types
+
+Since nothing may match, the return types are now `... | undefined`. TypeScript code that used the result directly must handle it (`isNotNil`, `?.`, …) to compile.
+
+#### 4. `removeByIndex` / `removeLast` — structural sharing
+
+Changed from deep cloning to **a new array with shared elements**. The original array is not mutated, but **mutating an element object of the returned array also changes the original element.** Create new objects when modifying elements.
+
+#### 5. Package layout — `exports` added
+
+Bundles moved to `dist/` and `exports` was added, so **deep imports such as `lodash-fp-ex/index` no longer work.** Import from the package root only (`import fpEx from 'lodash-fp-ex'`). For type resolution, a `moduleResolution` of `node16` / `nodenext` / `bundler` is recommended.
+
+#### 6. Requirements
+
+- Node.js `^22.18 || ^24.11 || >=26` (development/testing baseline)
