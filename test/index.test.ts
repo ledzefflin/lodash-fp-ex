@@ -317,26 +317,97 @@ describe('async collection helpers', () => {
     expect(await f.findAsync((v: number) => later(v > 100), nums)).toBeUndefined();
   });
 
-  it('reduceAsync: acc 는 이전 단계의 Promise, 순차 누적 + key 전달', async () => {
+  it('findAsync: 순차 실행, 첫 일치 항목에서 중단', async () => {
+    const called: number[] = [];
+    const found = await f.findAsync(async (v: number) => {
+      called.push(v);
+      await later(null, 1);
+      return v === 3;
+    }, nums);
+
+    expect(found).toBe(3);
+    expect(called).toEqual([1, 2, 3]);
+  });
+
+  it('findAsync: 객체 collection 은 key 와 함께 순차 탐색', async () => {
+    expect(
+      await f.findAsync((v: number, k: string) => later(k === 'b' && v === 2), { a: 1, b: 2 }),
+    ).toBe(2);
+  });
+
+  it('findAsync: 필터가 reject 하면 reject 전파', async () => {
+    await expect(
+      f.findAsync(async () => {
+        throw new Error('boom');
+      }, nums),
+    ).rejects.toThrow('boom');
+  });
+
+  it('reduceAsync: reduce 와 동일한 인자 (acc, value, key), 순차 누적', async () => {
     const doubled = await f.reduceAsync(
-      async (accP: Promise<number[]>, v: number) => [
-        ...(await accP),
-        await later(v * 2),
-      ],
+      async (acc: number[], v: number) => [...acc, await later(v * 2)],
       [] as number[],
       nums,
     );
     expect(doubled).toEqual([2, 4, 6, 8, 10]);
 
     const idxs = await f.reduceAsync(
-      async (accP: Promise<number[]>, _v: number, i: number) => {
-        const acc = await accP;
-        return i > 0 ? [...acc, i] : acc;
-      },
-      Promise.resolve([] as number[]),
+      (acc: number[], _v: number, i: number) => (i > 0 ? [...acc, i] : acc),
+      [] as number[],
       nums,
     );
     expect(idxs).toEqual([1, 2, 3, 4]);
+  });
+
+  it('reduceAsync: acc 는 resolve 된 값으로 전달 (Promise 아님)', async () => {
+    const seen: boolean[] = [];
+    await f.reduceAsync(
+      async (acc: number, v: number) => {
+        seen.push(f.isPromise(acc));
+        return acc + v;
+      },
+      0,
+      nums,
+    );
+    expect(seen).toEqual([false, false, false, false, false]);
+  });
+
+  it('reduceAsync: 초기값이 Promise 이거나 객체 collection 이어도 동작', async () => {
+    expect(
+      await f.reduceAsync(
+        async (acc: string, v: number, k: string) => `${acc}${k}${v}`,
+        later(''),
+        { a: 1, b: 2 },
+      ),
+    ).toBe('a1b2');
+  });
+
+  it('reduceAsync: 순차 실행 (이전 단계가 끝나야 다음 단계 시작)', async () => {
+    const order: number[] = [];
+    await f.reduceAsync(
+      async (acc: number, v: number) => {
+        await later(null, 6 - v);
+        order.push(v);
+        return acc;
+      },
+      0,
+      nums,
+    );
+    expect(order).toEqual(nums);
+  });
+
+  it('reduceAsync: 부분 적용 및 callback 에러는 reject', async () => {
+    const sum = f.reduceAsync((acc: number, v: number) => acc + v, 0);
+    expect(await sum(nums)).toBe(15);
+    await expect(
+      f.reduceAsync(
+        async () => {
+          throw new Error('boom');
+        },
+        0,
+        nums,
+      ),
+    ).rejects.toThrow('boom');
   });
 
   it('forEachAsync: 순차 실행, 배열은 number key / 객체는 string key', async () => {
@@ -357,6 +428,158 @@ describe('async collection helpers', () => {
       order.push(v);
     }, nums);
     expect(order).toEqual(nums);
+  });
+});
+
+describe('someAsync / everyAsync', () => {
+  it('someAsync: 하나라도 만족하면 true, 없으면 false, 빈 collection 은 false', async () => {
+    expect(await f.someAsync((v: number) => later(v > 4), nums)).toBe(true);
+    expect(await f.someAsync((v: number) => later(v > 5), nums)).toBe(false);
+    expect(await f.someAsync(() => true, [])).toBe(false);
+    expect(await f.someAsync((v: number) => later(v === 2), { a: 1, b: 2 })).toBe(true);
+  });
+
+  it('someAsync: 순차 실행, 첫 true 에서 중단', async () => {
+    const called: number[] = [];
+    const result = await f.someAsync(async (v: number) => {
+      called.push(v);
+      await later(null, 1);
+      return v === 2;
+    }, nums);
+    expect(result).toBe(true);
+    expect(called).toEqual([1, 2]);
+  });
+
+  it('everyAsync: 모두 만족하면 true, 하나라도 아니면 false, 빈 collection 은 true', async () => {
+    expect(await f.everyAsync((v: number) => later(v > 0), nums)).toBe(true);
+    expect(await f.everyAsync((v: number) => later(v < 5), nums)).toBe(false);
+    expect(await f.everyAsync(() => false, [])).toBe(true);
+  });
+
+  it('everyAsync: 순차 실행, 첫 false 에서 중단', async () => {
+    const called: number[] = [];
+    const result = await f.everyAsync(async (v: number) => {
+      called.push(v);
+      await later(null, 1);
+      return v < 3;
+    }, nums);
+    expect(result).toBe(false);
+    expect(called).toEqual([1, 2, 3]);
+  });
+
+  it('부분 적용 (curry) 과 에러 전파', async () => {
+    const hasEven = f.someAsync((v: number) => later(v % 2 === 0));
+    const allPositive = f.everyAsync((v: number) => later(v > 0));
+    expect(await hasEven(nums)).toBe(true);
+    expect(await allPositive(nums)).toBe(true);
+    await expect(
+      f.someAsync(async () => {
+        throw new Error('boom');
+      }, nums),
+    ).rejects.toThrow('boom');
+  });
+});
+
+describe('findIndexAsync / findKeyAsync', () => {
+  it('findIndexAsync: 첫 일치 요소의 index, 없으면 -1', async () => {
+    expect(await f.findIndexAsync((v: number) => later(v === 3), nums)).toBe(2);
+    expect(await f.findIndexAsync((v: number) => later(v > 100), nums)).toBe(-1);
+    expect(await f.findIndexAsync(() => true, [])).toBe(-1);
+  });
+
+  it('findIndexAsync: 순차 실행, 첫 일치에서 중단 / index 전달 / 부분 적용', async () => {
+    const called: number[] = [];
+    const idx = await f.findIndexAsync(async (v: number, i: number) => {
+      called.push(i);
+      return v === 3;
+    }, nums);
+    expect(idx).toBe(2);
+    expect(called).toEqual([0, 1, 2]);
+    expect(await f.findIndexAsync((v: string) => later(v === 'b'))(['a', 'b'])).toBe(1);
+  });
+
+  it('findKeyAsync: 첫 일치 요소의 key, 없으면 undefined', async () => {
+    const obj = { a: 1, b: 2, c: 3 };
+    expect(await f.findKeyAsync((v: number) => later(v === 2), obj)).toBe('b');
+    expect(await f.findKeyAsync((v: number) => later(v > 100), obj)).toBeUndefined();
+  });
+
+  it('findKeyAsync: 순차 실행, 첫 일치에서 중단 / 부분 적용', async () => {
+    const called: string[] = [];
+    const k = await f.findKeyAsync(async (v: number, key: string) => {
+      called.push(key);
+      return v === 2;
+    }, { a: 1, b: 2, c: 3 });
+    expect(k).toBe('b');
+    expect(called).toEqual(['a', 'b']);
+    expect(await f.findKeyAsync((v: number) => later(v === 1))({ x: 1 })).toBe('x');
+  });
+});
+
+describe('pipeAsync', () => {
+  const add = (a: number, b: number) => a + b;
+  const double = (a: number) => later(a * 2);
+  const toStr = (a: number) => `v${a}`;
+
+  it('동기/비동기 함수를 순서대로 연결하고 Promise 를 반환', async () => {
+    const run = f.pipeAsync(add, double, toStr);
+    const result = run(1, 2);
+    expect(result).toBeInstanceOf(Promise);
+    expect(await result).toBe('v6');
+  });
+
+  it('함수가 하나여도 Promise 로 반환', async () => {
+    expect(await f.pipeAsync(add)(1, 2)).toBe(3);
+    expect(await f.pipeAsync(double)(2)).toBe(4);
+  });
+
+  it('이전 단계가 끝나야 다음 단계 실행 (순차)', async () => {
+    const order: string[] = [];
+    await f.pipeAsync(
+      async (a: number) => (await later(null, 5), order.push('a'), a),
+      async (a: number) => (order.push('b'), a),
+    )(1);
+    expect(order).toEqual(['a', 'b']);
+  });
+
+  it('에러가 나면 이후 단계는 실행되지 않고 reject', async () => {
+    let reached = false;
+    const run = f.pipeAsync(
+      (a: number) => {
+        if (a > 0) throw new Error('sync boom');
+        return a;
+      },
+      (a: number) => {
+        reached = true;
+        return a;
+      },
+    );
+    await expect(run(1)).rejects.toThrow('sync boom');
+    expect(reached).toBe(false);
+
+    await expect(
+      f.pipeAsync(double, async () => Promise.reject(new Error('async boom')))(1),
+    ).rejects.toThrow('async boom');
+  });
+
+  it('otherwise / finally 와 함께 사용', async () => {
+    const run = f.pipeAsync(
+      async (a: number) => {
+        if (a < 0) throw new Error('negative');
+        return a;
+      },
+      double,
+    );
+    expect(await f.otherwise((e: Error) => e.message, run(-1))).toBe('negative');
+    expect(await f.otherwise((e: Error) => e.message, run(2))).toBe(4);
+  });
+
+  it('mixin 된 fp.pipeAsync 와 lodash/fp 함수를 함께 사용', async () => {
+    const run = fp.pipeAsync(
+      (v: number[]) => map(double, v),
+      (ps: Promise<number>[]) => Promise.all(ps),
+    );
+    expect(await run([1, 2])).toEqual([2, 4]);
   });
 });
 
@@ -452,6 +675,58 @@ describe('object helpers', () => {
   });
 });
 
+describe('성능 개선 후 동작 동일성', () => {
+  it('transformObjectKey: path 로 해석되는 key / prototype key 처리 유지', () => {
+    expect(f.transformObjectKey((k) => `${k}.x`, { a: 1 })).toEqual({ a: { x: 1 } });
+    const polluted = f.transformObjectKey(() => '__proto__', { a: { polluted: true } });
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.keys(polluted)).toEqual([]);
+  });
+
+  it('transformObjectKey: 최상위 배열 / 원시값', () => {
+    expect(f.transformObjectKey(kebabCase, [{ aB: 1 }])).toEqual({ '0': { 'a-b': 1 } });
+    expect(f.transformObjectKey(kebabCase, 1 as never)).toBe(1);
+  });
+
+  it('mapAsync / filterAsync / reduceAsync: 빈 컬렉션과 null', async () => {
+    expect(await f.mapAsync((v: number) => v, [])).toEqual([]);
+    expect(await f.mapAsync((v: number) => v, null as never)).toEqual([]);
+    expect(await f.filterAsync(() => true, {})).toEqual([]);
+    expect(await f.reduceAsync((a: number) => a, 7, [])).toBe(7);
+  });
+
+  it('mapAsync: mapper 가 동기 throw 하면 reject', async () => {
+    await expect(
+      f.mapAsync(() => {
+        throw new Error('sync boom');
+      }, [1]),
+    ).rejects.toThrow('sync boom');
+  });
+
+  it('removeByIndex: 범위 밖/음수/NaN index', () => {
+    const arr = [1, 2, 3];
+    expect(f.removeByIndex(99, arr)).toBe(arr);
+    expect(f.removeByIndex('x', arr)).toBe(arr);
+    expect(f.removeByIndex(-1, arr)).toEqual([1, 2]);
+    expect(f.removeByIndex(3, arr)).toEqual([1, 2, 3]);
+  });
+
+  it('isFalsy: bigint 0n 은 기존과 동일하게 false', () => {
+    expect(f.isFalsy(BigInt(0))).toBe(false);
+  });
+
+  it('key: null / 일치 없음 은 undefined', () => {
+    expect(f.key(null as never, 1 as never)).toBeUndefined();
+  });
+
+  it('deepFreeze: 이미 frozen 인 중첩 객체와 원시값', () => {
+    const inner = Object.freeze({ x: [1] });
+    const frozen = f.deepFreeze({ inner });
+    expect(Object.isFrozen(frozen)).toBe(true);
+    expect(f.deepFreeze(1 as never)).toBe(1);
+  });
+});
+
 describe('ap', () => {
   it('pipe 안에서 인자 순서를 바꿔 적용', () => {
     const includesWithAp = pipe(includes, f.ap('string'));
@@ -482,11 +757,23 @@ describe('array helpers', () => {
     expect(f.removeLast('')).toBe('');
   });
 
-  it('removeLast: 요소 객체도 원본과 분리된 복사본', () => {
-    const origin = [{ a: 1 }, { a: 2 }];
-    const result = f.removeLast(origin);
-    expect(result).toEqual([{ a: 1 }]);
-    expect(result[0]).not.toBe(origin[0]);
+  it('removeLast / removeByIndex: 새 배열을 반환하고 원본 배열은 변경하지 않는다 (요소는 공유)', () => {
+    const origin = [{ a: 1 }, { a: 2 }, { a: 3 }];
+    const snapshot = [...origin];
+
+    const last = f.removeLast(origin);
+    const removed = f.removeByIndex(1, origin);
+
+    expect(last).toEqual([{ a: 1 }, { a: 2 }]);
+    expect(removed).toEqual([{ a: 1 }, { a: 3 }]);
+    expect(last).not.toBe(origin);
+    expect(removed).not.toBe(origin);
+    // 원본 배열은 그대로
+    expect(origin).toHaveLength(3);
+    origin.forEach((v, i) => expect(v).toBe(snapshot[i]));
+    // 요소는 구조 공유
+    expect(last[0]).toBe(origin[0]);
+    expect(removed[1]).toBe(origin[2]);
   });
 
   it('removeLast: 빈 배열은 그대로 빈 배열', () => {

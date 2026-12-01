@@ -21,18 +21,18 @@ describe('타입 추론', () => {
       fp.filterAsync(async (v: { id: number }) => v.id > 0, [{ id: 1 }]),
     ).toEqualTypeOf<Promise<{ id: number }[]>>();
     expectTypeOf(fp.findAsync(async (v: string) => v === 'a', ['a'])).toEqualTypeOf<
-      Promise<string>
+      Promise<string | undefined>
     >();
   });
 
   it('reduceAsync: 누적기 타입 추론', () => {
     expectTypeOf(
-      fp.reduceAsync(async (acc: Promise<number>, v: number) => (await acc) + v, 0, [1]),
+      fp.reduceAsync(async (acc: number, v: number) => acc + v, 0, [1]),
     ).toEqualTypeOf<Promise<number>>();
   });
 
   it('key: 객체의 key 유니온 반환', () => {
-    expectTypeOf(fp.key({ a: 1, b: 2 }, 1)).toEqualTypeOf<'a' | 'b'>();
+    expectTypeOf(fp.key({ a: 1, b: 2 }, 1)).toEqualTypeOf<'a' | 'b' | undefined>();
   });
 
   it('removeLast / prepend: 요소 타입 보존', () => {
@@ -62,6 +62,36 @@ describe('타입 추론', () => {
   it('mapWithKey: 배열은 number, 객체는 string key', () => {
     expectTypeOf(fp.mapWithKey((v: number, k: number) => v + k, [1])).toEqualTypeOf<
       number[]
+    >();
+  });
+
+  it('someAsync / everyAsync: boolean', () => {
+    expectTypeOf(fp.someAsync(async (v: number) => v > 1, [1, 2])).toEqualTypeOf<
+      Promise<boolean>
+    >();
+    expectTypeOf(fp.everyAsync((v: string) => v === 'a', { a: 'a' })).toEqualTypeOf<
+      Promise<boolean>
+    >();
+  });
+
+  it('findIndexAsync: number / findKeyAsync: key 유니온', () => {
+    expectTypeOf(fp.findIndexAsync(async (v: number) => v > 1, [1, 2])).toEqualTypeOf<
+      Promise<number>
+    >();
+    expectTypeOf(fp.findKeyAsync(async (v: number) => v > 1, { a: 1, b: 2 })).toEqualTypeOf<
+      Promise<'a' | 'b' | undefined>
+    >();
+  });
+
+  it('pipeAsync: 각 단계의 resolve 된 값이 다음 함수 인자로, 결과는 마지막 반환 타입', () => {
+    const run = fp.pipeAsync(
+      (a: number, b: number) => a + b,
+      async (n: number) => String(n),
+      (s: string) => s.length,
+    );
+    expectTypeOf(run).toEqualTypeOf<(a: number, b: number) => Promise<number>>();
+    expectTypeOf(fp.pipeAsync(async (a: string) => a)).toEqualTypeOf<
+      (a: string) => Promise<string>
     >();
   });
 });

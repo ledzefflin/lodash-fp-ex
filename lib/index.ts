@@ -9,23 +9,16 @@ import {
   pipe,
   get,
   isFunction,
-  cond,
-  T,
   isPlainObject,
   isArray,
-  identity,
   curry,
   isEmpty,
   equals,
   upperFirst,
   camelCase,
-  flatMapDeep,
   entries,
   toNumber,
   map,
-  filter,
-  head,
-  always,
   reduce,
   find,
   forOwn,
@@ -33,16 +26,13 @@ import {
   set,
   isObject,
   includes,
-  size,
   snakeCase,
-  lte,
-  cloneDeep,
   forEach,
-  some,
   getOr as _getOr,
+  isArrayLike,
+  keys,
 } from 'lodash/fp';
 import type {
-  LodashFlatMapDeep,
   LodashMap,
   LodashForEach,
   LodashReduce,
@@ -66,13 +56,8 @@ type Dict<V = any> = Record<string, V>;
  * @param {string} jsonStr 조회 대상 문자열
  * @returns {boolean} json 문자열인지 여부
  */
-const isJson = (jsonStr: string): boolean => {
-  const composer = pipe(attempt, isError);
-  const result: boolean =
-    isString(jsonStr) && !composer(() => JSON.parse(jsonStr));
-
-  return result;
-};
+const isJson = (jsonStr: string): boolean =>
+  isString(jsonStr) && !isError(attempt(() => JSON.parse(jsonStr)));
 
 /**
  * 원시 타입(primitive) 인지 여부 조회
@@ -95,12 +80,7 @@ const isVal = <T>(arg: T): boolean => {
  * @param {any} arg 조회 대상
  * @returns {boolean} 참조 타입(reference) 인지 여부
  */
-const isRef = <T>(arg: T): boolean => {
-  const composer = pipe(isVal, not);
-  const result = composer(arg);
-
-  return result;
-};
+const isRef = <T>(arg: T): boolean => !isVal(arg);
 
 /**
  * 대상 인자가 promise(thenable)인지 여부 조회
@@ -144,14 +124,11 @@ function promisify<A extends any[], R>(
 ): Promise<Awaited<R>>;
 function promisify<R>(a: MaybePromise<R>): Promise<Awaited<R>>;
 function promisify(a: any, ...args: any[]): Promise<any> {
-  const conditional = cond([
-    [isFunction, () => fnPromisify(a, ...args)],
-    [isPromise, (a: Promise<any>): Promise<any> => identity(a)],
-    [T, (a) => Promise.resolve(a)],
-  ]);
-  const result = conditional(a);
+  if (isFunction(a)) {
+    return fnPromisify(a, ...args);
+  }
 
-  return result;
+  return isPromise(a) ? a : Promise.resolve(a);
 }
 
 /**
@@ -234,6 +211,83 @@ const _finally: Tfinally = curry(
   ): Promise<T> => promisify(thenable).finally(flatPromise(callback)),
 );
 
+type AsyncStep<A, B> = (arg: A) => MaybePromise<B>;
+
+type TpipeAsync = {
+  <A extends any[], B>(f1: (...args: A) => MaybePromise<B>): (
+    ...args: A
+  ) => Promise<B>;
+  <A extends any[], B, C>(
+    f1: (...args: A) => MaybePromise<B>,
+    f2: AsyncStep<B, C>,
+  ): (...args: A) => Promise<C>;
+  <A extends any[], B, C, D>(
+    f1: (...args: A) => MaybePromise<B>,
+    f2: AsyncStep<B, C>,
+    f3: AsyncStep<C, D>,
+  ): (...args: A) => Promise<D>;
+  <A extends any[], B, C, D, E>(
+    f1: (...args: A) => MaybePromise<B>,
+    f2: AsyncStep<B, C>,
+    f3: AsyncStep<C, D>,
+    f4: AsyncStep<D, E>,
+  ): (...args: A) => Promise<E>;
+  <A extends any[], B, C, D, E, F>(
+    f1: (...args: A) => MaybePromise<B>,
+    f2: AsyncStep<B, C>,
+    f3: AsyncStep<C, D>,
+    f4: AsyncStep<D, E>,
+    f5: AsyncStep<E, F>,
+  ): (...args: A) => Promise<F>;
+  <A extends any[], B, C, D, E, F, G>(
+    f1: (...args: A) => MaybePromise<B>,
+    f2: AsyncStep<B, C>,
+    f3: AsyncStep<C, D>,
+    f4: AsyncStep<D, E>,
+    f5: AsyncStep<E, F>,
+    f6: AsyncStep<F, G>,
+  ): (...args: A) => Promise<G>;
+  <A extends any[], B, C, D, E, F, G, H>(
+    f1: (...args: A) => MaybePromise<B>,
+    f2: AsyncStep<B, C>,
+    f3: AsyncStep<C, D>,
+    f4: AsyncStep<D, E>,
+    f5: AsyncStep<E, F>,
+    f6: AsyncStep<F, G>,
+    f7: AsyncStep<G, H>,
+  ): (...args: A) => Promise<H>;
+  <A extends any[], B, C, D, E, F, G, H, I>(
+    f1: (...args: A) => MaybePromise<B>,
+    f2: AsyncStep<B, C>,
+    f3: AsyncStep<C, D>,
+    f4: AsyncStep<D, E>,
+    f5: AsyncStep<E, F>,
+    f6: AsyncStep<F, G>,
+    f7: AsyncStep<G, H>,
+    f8: AsyncStep<H, I>,
+  ): (...args: A) => Promise<I>;
+};
+
+/**
+ * lodash pipe의 비동기 버전\
+ * 각 함수는 동기/비동기 모두 가능하며, 이전 함수가 반환한 값(Promise는 resolve된 값)을 다음 함수의 인자로 전달한다.\
+ * 첫 번째 함수만 여러 개의 인자를 받을 수 있고, 반환값은 항상 Promise 이다.\
+ * 중간에 에러가 발생하면 이후 함수는 실행되지 않고 reject 된다.
+ *
+ * @param {...Function} fns 순차 실행될 함수 목록
+ * @returns {(...args) => Promise<any>} 합성된 비동기 함수
+ */
+const pipeAsync: TpipeAsync = (
+  first: (...args: any[]) => any,
+  ...rest: ((arg: any) => any)[]
+) => {
+  return (...args: any[]): Promise<any> =>
+    rest.reduce(
+      (accP: Promise<any>, fn) => accP.then(fn),
+      fnPromisify(first, ...args),
+    );
+};
+
 /**
  * invert boolean
  * @param {any} x 대상
@@ -248,12 +302,7 @@ const not = <T>(x: T): boolean => !x;
  * @param {any} a 대상
  * @returns {boolean} 비어 있는지 여부
  */
-const isNotEmpty = <T>(a: T): boolean => {
-  const composer = pipe(isEmpty, not);
-  const result = composer(a);
-
-  return result;
-};
+const isNotEmpty = <T>(a: T): boolean => !isEmpty(a);
 
 /**
  * 대상 인자를 boolean 타입으로 변환\
@@ -297,7 +346,7 @@ const ifT: TifT = curry(
     if (isValidEvaluator) {
       // evaluator가 함수인 경우
       if (isFunction(evaluator)) {
-        if (pipe(evaluator, equals(true))(arg)) {
+        if (evaluator(arg) === true) {
           return isFunction(trueHandler) ? trueHandler(arg) : trueHandler;
         } else {
           return arg;
@@ -350,7 +399,7 @@ const ifF: TifF = curry(
     if (isValidEvaluator) {
       // evaluator가 함수인 경우
       if (isFunction(evaluator)) {
-        if (pipe(evaluator, equals(false))(arg)) {
+        if (evaluator(arg) === false) {
           return isFunction(falseHandler) ? falseHandler(arg) : falseHandler;
         } else {
           return arg;
@@ -399,6 +448,38 @@ const pascalCase = (str: string): string => {
   return result;
 };
 
+/**
+ * collection(배열/유사배열/객체)을 [key, value] 목록으로 변환\
+ * 배열(유사배열)의 key는 number, 객체의 key는 string
+ */
+const toEntries = <T extends object>(
+  collection: T,
+): [KeyOf<T>, ValueOf<T>][] => {
+  if (isArray(collection)) {
+    const list: [number, ValueOf<T>][] = new Array(collection.length);
+    for (let i = 0; i < collection.length; i++) {
+      list[i] = [i, collection[i]];
+    }
+    return list as [KeyOf<T>, ValueOf<T>][];
+  }
+
+  const isIndexed = isArrayLike(collection);
+
+  return (entries(collection) as [string, ValueOf<T>][]).map(([k, v]) => [
+    (isIndexed ? toNumber(k) : k) as KeyOf<T>,
+    v,
+  ]);
+};
+
+/** 내부용 mapAsync 구현 (curry 래핑 없이 직접 호출) */
+const mapAsyncImpl = <T extends object, R>(
+  asyncMapper: (value: ValueOf<T>, key: KeyOf<T>) => MaybePromise<R>,
+  collection: T,
+): Promise<R[]> =>
+  Promise.all(
+    toEntries(collection).map(([k, v]) => promisify(asyncMapper(v, k))),
+  ) as Promise<R[]>;
+
 type TmapAsync = {
   <T extends object, R>(
     asyncMapper: (value: ValueOf<T>, key: KeyOf<T>) => MaybePromise<R>,
@@ -409,7 +490,6 @@ type TmapAsync = {
   ): (collection: Collection<V>) => Promise<R[]>;
 };
 
-interface IFpFlatMapDeepEx extends LodashFlatMapDeep, LodashConvertible {}
 /**
  * (collection) map의 비동기 함수\
  * mapper 함수로 비동기 함수를 받아서 처리해준다.
@@ -422,16 +502,7 @@ const mapAsync: TmapAsync = curry(
   async <T extends object, R>(
     asyncMapper: (value: ValueOf<T>, key: KeyOf<T>) => MaybePromise<R>,
     collection: T,
-  ): Promise<R[]> => {
-    const promises: Promise<R>[] = (flatMapDeep as IFpFlatMapDeepEx).convert({
-      cap: false,
-    })((value: ValueOf<T>, key: KeyOf<T>) =>
-      promisify(asyncMapper(value, key)),
-    )(collection);
-    const result = await Promise.all(promises);
-
-    return result;
-  },
+  ): Promise<R[]> => mapAsyncImpl(asyncMapper, collection),
 );
 
 type TforEachAsync = {
@@ -458,15 +529,9 @@ const forEachAsync: TforEachAsync = curry(
     collection: T,
   ): Promise<R[]> => {
     const loopResults: R[] = [];
-    const entryList = entries(collection) as [string, ValueOf<T>][];
 
-    for (const [k, v] of entryList) {
-      loopResults.push(
-        await callbackAsync(
-          v,
-          (isArray(collection) ? toNumber(k) : k) as KeyOf<T>,
-        ),
-      );
+    for (const [k, v] of toEntries(collection)) {
+      loopResults.push(await callbackAsync(v, k));
     }
 
     return loopResults;
@@ -490,87 +555,247 @@ type TfilterAsync = {
  * @param {object|any[]} collection 대상 object 또는 array
  * @returns {Promise<any[]>} 결과 array를 resolve하는 promise
  */
-const filterAsync: TfilterAsync = curry(
-  async <T extends object>(
-    asyncFilter: (value: ValueOf<T>, key: KeyOf<T>) => MaybePromise<boolean>,
-    collection: T,
-  ): Promise<ValueOf<T>[]> => {
-    const flags = (await mapAsync(asyncFilter, collection)) as boolean[];
-    const values = (isArray(collection)
-      ? collection
-      : Object.values(collection)) as ValueOf<T>[];
-    const result = values.filter((_v, i) => flags[i]);
+const filterAsyncImpl = async <T extends object>(
+  asyncFilter: (value: ValueOf<T>, key: KeyOf<T>) => MaybePromise<boolean>,
+  collection: T,
+): Promise<ValueOf<T>[]> => {
+  const entryList = toEntries(collection);
+  const flags = await Promise.all(
+    entryList.map(([k, v]) => promisify(asyncFilter(v, k))),
+  );
+  const result = entryList.reduce<ValueOf<T>[]>((acc, [_k, v], i) => {
+    if (flags[i]) {
+      acc.push(v);
+    }
+    return acc;
+  }, []);
 
-    return result;
-  },
-);
+  return result;
+};
+
+const filterAsync: TfilterAsync = curry(filterAsyncImpl);
 
 type TfindAsync = {
   <T extends object>(
     asyncFilter: (value: ValueOf<T>, key: KeyOf<T>) => MaybePromise<boolean>,
     collection: T,
-  ): Promise<ValueOf<T>>;
+  ): Promise<ValueOf<T> | undefined>;
   <V, K extends string | number>(
     asyncFilter: (value: V, key: K) => MaybePromise<boolean>,
-  ): (collection: Collection<V>) => Promise<V>;
+  ): (collection: Collection<V>) => Promise<V | undefined>;
 };
 
 /**
- * (collection) find의 비동기 함수
+ * (collection) find의 비동기 함수\
+ * 순차적으로 실행되며, 처음으로 true를 반환한 요소에서 즉시 중단한다.\
+ * (이후 요소의 asyncFilter는 호출되지 않는다)
+ *
  * @param {(a) => Promise<bool>} asyncFilter 비동기 필터
  * @param {object|any[]} collection 대상 object 또는 array
- * @returns {Promise<any>} 필터된 단일 결과를 resolve하는 promise
+ * @returns {Promise<any>} 필터된 단일 결과를 resolve하는 promise (일치 항목이 없으면 undefined)
  */
 const findAsync: TfindAsync = curry(
   async <T extends object>(
     asyncFilter: (value: ValueOf<T>, key: KeyOf<T>) => MaybePromise<boolean>,
     collection: T,
-  ): Promise<ValueOf<T>> => {
-    const filtered = (await filterAsync(
-      asyncFilter,
-      collection,
-    )) as ValueOf<T>[];
-    // 결과 없음 / 실패 시 lodash find와 동일하게 비어있는 값(head([]))을 반환
-    const result: ValueOf<T> = head(filtered) as ValueOf<T>;
+  ): Promise<ValueOf<T> | undefined> => {
+    for (const [k, v] of toEntries(collection)) {
+      if (await asyncFilter(v, k)) {
+        return v;
+      }
+    }
 
-    return result;
+    return undefined;
+  },
+);
+
+type TsomeAsync = {
+  <T extends object>(
+    asyncPredicate: (
+      value: ValueOf<T>,
+      key: KeyOf<T>,
+    ) => MaybePromise<boolean>,
+    collection: T,
+  ): Promise<boolean>;
+  <V, K extends string | number>(
+    asyncPredicate: (value: V, key: K) => MaybePromise<boolean>,
+  ): (collection: Collection<V>) => Promise<boolean>;
+};
+
+/**
+ * (collection) some의 비동기 함수\
+ * 순차적으로 실행되며, 처음으로 true를 반환한 요소에서 즉시 중단(true)한다.\
+ * 빈 collection 은 false 를 반환한다.
+ *
+ * @param {(value, key) => Promise<bool>|bool} asyncPredicate 비동기 조건 함수
+ * @param {object|any[]} collection 대상 object 또는 array
+ * @returns {Promise<boolean>} 하나라도 조건을 만족하는지 여부
+ */
+const someAsync: TsomeAsync = curry(
+  async <T extends object>(
+    asyncPredicate: (
+      value: ValueOf<T>,
+      key: KeyOf<T>,
+    ) => MaybePromise<boolean>,
+    collection: T,
+  ): Promise<boolean> => {
+    for (const [k, v] of toEntries(collection)) {
+      if (await asyncPredicate(v, k)) {
+        return true;
+      }
+    }
+
+    return false;
+  },
+);
+
+type TeveryAsync = {
+  <T extends object>(
+    asyncPredicate: (
+      value: ValueOf<T>,
+      key: KeyOf<T>,
+    ) => MaybePromise<boolean>,
+    collection: T,
+  ): Promise<boolean>;
+  <V, K extends string | number>(
+    asyncPredicate: (value: V, key: K) => MaybePromise<boolean>,
+  ): (collection: Collection<V>) => Promise<boolean>;
+};
+
+/**
+ * (collection) every의 비동기 함수\
+ * 순차적으로 실행되며, 처음으로 false를 반환한 요소에서 즉시 중단(false)한다.\
+ * 빈 collection 은 true 를 반환한다.
+ *
+ * @param {(value, key) => Promise<bool>|bool} asyncPredicate 비동기 조건 함수
+ * @param {object|any[]} collection 대상 object 또는 array
+ * @returns {Promise<boolean>} 모든 요소가 조건을 만족하는지 여부
+ */
+const everyAsync: TeveryAsync = curry(
+  async <T extends object>(
+    asyncPredicate: (
+      value: ValueOf<T>,
+      key: KeyOf<T>,
+    ) => MaybePromise<boolean>,
+    collection: T,
+  ): Promise<boolean> => {
+    for (const [k, v] of toEntries(collection)) {
+      if (!(await asyncPredicate(v, k))) {
+        return false;
+      }
+    }
+
+    return true;
+  },
+);
+
+type TfindIndexAsync = {
+  <V>(
+    asyncPredicate: (value: V, index: number) => MaybePromise<boolean>,
+    array: readonly V[],
+  ): Promise<number>;
+  <V>(
+    asyncPredicate: (value: V, index: number) => MaybePromise<boolean>,
+  ): (array: readonly V[]) => Promise<number>;
+};
+
+/**
+ * (array) findIndex의 비동기 함수\
+ * 순차적으로 실행되며, 처음으로 true를 반환한 요소의 index 에서 즉시 중단한다.\
+ * 일치하는 요소가 없으면 lodash findIndex 와 동일하게 -1 을 반환한다.
+ *
+ * @param {(value, index) => Promise<bool>|bool} asyncPredicate 비동기 조건 함수
+ * @param {any[]} array 대상 배열
+ * @returns {Promise<number>} 일치하는 첫 요소의 index (없으면 -1)
+ */
+const findIndexAsync: TfindIndexAsync = curry(
+  async <V>(
+    asyncPredicate: (value: V, index: number) => MaybePromise<boolean>,
+    array: readonly V[],
+  ): Promise<number> => {
+    for (const [i, v] of toEntries(array)) {
+      if (await asyncPredicate(v as V, i as number)) {
+        return i as number;
+      }
+    }
+
+    return -1;
+  },
+);
+
+type TfindKeyAsync = {
+  <T extends object>(
+    asyncPredicate: (
+      value: ValueOf<T>,
+      key: KeyOf<T>,
+    ) => MaybePromise<boolean>,
+    object: T,
+  ): Promise<KeyOf<T> | undefined>;
+  <V, K extends string>(
+    asyncPredicate: (value: V, key: K) => MaybePromise<boolean>,
+  ): (object: { readonly [key: string]: V }) => Promise<K | undefined>;
+};
+
+/**
+ * (object) findKey의 비동기 함수\
+ * 순차적으로 실행되며, 처음으로 true를 반환한 요소의 key 에서 즉시 중단한다.\
+ * 일치하는 요소가 없으면 lodash findKey 와 동일하게 undefined 를 반환한다.
+ *
+ * @param {(value, key) => Promise<bool>|bool} asyncPredicate 비동기 조건 함수
+ * @param {object} object 대상 객체
+ * @returns {Promise<string>} 일치하는 첫 요소의 key (없으면 undefined)
+ */
+const findKeyAsync: TfindKeyAsync = curry(
+  async <T extends object>(
+    asyncPredicate: (
+      value: ValueOf<T>,
+      key: KeyOf<T>,
+    ) => MaybePromise<boolean>,
+    object: T,
+  ): Promise<KeyOf<T> | undefined> => {
+    for (const [k, v] of toEntries(object)) {
+      if (await asyncPredicate(v, k)) {
+        return k;
+      }
+    }
+
+    return undefined;
   },
 );
 
 type TreduceAsync = {
   <T extends object, A>(
-    asyncFn: (acc: Promise<A>, value: ValueOf<T>, key: KeyOf<T>) => MaybePromise<A>,
+    asyncFn: (acc: A, value: ValueOf<T>, key: KeyOf<T>) => MaybePromise<A>,
     initAcc: MaybePromise<A>,
     collection: T,
   ): Promise<A>;
   <V, K extends string | number, A>(
-    asyncFn: (acc: Promise<A>, value: V, key: K) => MaybePromise<A>,
+    asyncFn: (acc: A, value: V, key: K) => MaybePromise<A>,
     initAcc: MaybePromise<A>,
   ): (collection: Collection<V>) => Promise<A>;
 };
 
 /**
- * asyncFn의 acc는 이전 단계 결과를 담은 Promise 이므로, asyncFn의 시작은 await acc 가 되어야 한다.\
- * 순차적으로 실행된다.\
+ * (collection) reduce의 비동기 함수\
+ * lodash reduce와 동일한 인자(acc, value, key)로 동작하며, 순차적으로 실행된다.\
+ * asyncFn은 동기/비동기 값을 모두 반환할 수 있고, acc는 항상 resolve된 값이 전달된다.\
  * (ex 300ms이 걸리는 5개의 promise가 있다면, 최소 1500ms+alpah의 시간이 소요된다.\
  * 상기의 mapAsync의 경우 300+alpah의 시간만 소요된다.(Promise.all과 Promise.resolve의 차이))
  *
- * @param {(acc:any, v:any) => Promise<any>} asyncFn 비동기 iterator
- * @param {Promise<any>|any} initAcc 초기 누적기를 반환하는 promise 또는 누적기
+ * @param {(acc, value, key) => Promise<any>|any} asyncFn 비동기 iterator
+ * @param {Promise<any>|any} initAcc 초기 누적기 또는 초기 누적기를 resolve하는 promise
  * @param {object|any[]} collection 대상 객체 또는 배열
- * @returns {Promise<any>} 결과 Promise
+ * @returns {Promise<any>} 최종 누적기를 resolve하는 promise
  */
 const reduceAsync: TreduceAsync = curry(
   async <T extends object, A>(
-    asyncFn: (acc: Promise<A>, value: ValueOf<T>, key: KeyOf<T>) => MaybePromise<A>,
+    asyncFn: (acc: A, value: ValueOf<T>, key: KeyOf<T>) => MaybePromise<A>,
     initAcc: MaybePromise<A>,
     collection: T,
   ): Promise<A> => {
-    const initAccPromise: Promise<A> = Promise.resolve(initAcc);
-    const result: Promise<A> = (reduce as IFpReduceEx).convert({ cap: false })(
-      asyncFn,
-      initAccPromise,
-      collection,
+    const result: Promise<A> = toEntries(collection).reduce(
+      (accP: Promise<A>, [k, v]) => accP.then((acc) => asyncFn(acc, v, k)),
+      Promise.resolve(initAcc),
     );
 
     return result;
@@ -578,8 +803,10 @@ const reduceAsync: TreduceAsync = curry(
 );
 
 type Tkey = {
-  <T extends object>(obj: T, value: ValueOf<T>): KeyOf<T>;
-  <T extends object>(obj: T): (value: ValueOf<T>) => KeyOf<T>;
+  <T extends object>(obj: T, value: ValueOf<T>): KeyOf<T> | undefined;
+  <T extends object>(
+    obj: T,
+  ): (value: ValueOf<T>) => KeyOf<T> | undefined;
 };
 
 /**
@@ -590,16 +817,8 @@ type Tkey = {
  * @returns {string} 속성명
  */
 const key: Tkey = curry(
-  (obj: Dict, value: any): string => {
-    const composer = pipe(
-      entries,
-      find(([_k, val]: [string, any]) => equals(value, val)),
-      head,
-    );
-    const result: string = composer(obj);
-
-    return result;
-  },
+  (obj: Dict, value: any): string | undefined =>
+    find((k: string) => equals(value, obj[k]), keys(obj)),
 );
 
 /**
@@ -609,13 +828,20 @@ const key: Tkey = curry(
  * @returns {object} frozen 처리된 객체
  */
 const deepFreeze = <T extends object>(obj: T): Readonly<T> => {
-  const freezeRecursively = <V>(v: V): V =>
-    isRef(v) && !Object.isFrozen(v) ? (deepFreeze(v as object) as V) : v;
-  const composer = pipe(Object.freeze, forOwn(freezeRecursively));
-  const result = composer(obj) as Readonly<T>;
+  Object.freeze(obj);
+  forOwn((v: any) => {
+    if (isRef(v) && !Object.isFrozen(v)) {
+      deepFreeze(v);
+    }
+  }, obj);
 
-  return result;
+  return obj;
 };
+
+/** lodash path 로 해석될 수 있는 문자 / prototype 오염 방지 대상 */
+const PATH_CHARS = /[.[\]]|^(?:__proto__|constructor|prototype)$/;
+const hasOwn = (o: object, k: string): boolean =>
+  Object.prototype.hasOwnProperty.call(o, k);
 
 type TtransformObjectKey = {
   <T extends object>(
@@ -639,45 +865,38 @@ const transformObjectKey: TtransformObjectKey = curry(
     transformFn: (originStr: string) => string,
     obj: T,
   ): Dict => {
-    const convertRecursively = (
-      obj: Record<string, any>,
-    ): Record<string, any> => {
-      const convertTo = (o: Record<string, any>): Record<string, any> => {
-        const composer = pipe(
-          (reduce as IFpReduceEx).convert({ cap: false })(
-            (acc: Record<string, any>, v: any, k: string) => {
-              const conditional = (
-                arg: Record<string, any> | any[] | any,
-              ): Record<string, any> | any[] | any => {
-                if (isPlainObject(arg)) {
-                  return convertTo(arg);
-                } else if (isArray(arg)) {
-                  return map(conditional, arg);
-                } else {
-                  return identity(arg);
-                }
-              };
-
-              const transformedKey = transformFn(k);
-              if (!has(transformedKey, acc)) {
-                const result = set(transformedKey, conditional(v), acc);
-                return result;
-              } else {
-                throw new Error(
-                  `${transformedKey} already exist. duplicated property name is not supported.`,
-                );
-              }
-            },
-            {},
-          ),
-        );
-        const result = composer(o);
-        return result;
-      };
-      const result = convertTo(obj);
-
-      return result;
+    const convertValue = (arg: any): any => {
+      if (isPlainObject(arg)) {
+        return convertTo(arg);
+      }
+      return isArray(arg) ? arg.map(convertValue) : arg;
     };
+    // 내부 누적 객체는 함수 안에서만 변경되므로 외부에서는 불변(순수)으로 동작한다.
+    // (lodash/fp set 은 호출마다 전체를 복제하여 O(n^2) 이므로 사용하지 않는다)
+    const convertTo = (o: Record<string, any>): Record<string, any> => {
+      let acc: Record<string, any> = {};
+
+      for (const k of Object.keys(o)) {
+        const transformedKey = transformFn(k);
+        const isLiteralKey = !PATH_CHARS.test(transformedKey);
+
+        if (isLiteralKey ? hasOwn(acc, transformedKey) : has(transformedKey, acc)) {
+          throw new Error(
+            `${transformedKey} already exist. duplicated property name is not supported.`,
+          );
+        }
+
+        if (isLiteralKey) {
+          acc[transformedKey] = convertValue(o[k]);
+        } else {
+          // 'a.b', 'a[0]' 처럼 path 로 해석되는 key 는 기존 lodash set 동작 유지
+          acc = set(transformedKey, convertValue(o[k]), acc);
+        }
+      }
+
+      return acc;
+    };
+    const convertRecursively = convertTo;
 
     const result: Dict =
       isObject(obj) || isArray(obj) ? convertRecursively(obj) : obj;
@@ -771,12 +990,9 @@ type TnotEquals = {
  * @param {any} b 비교 인자
  * @returns {boolean} a인자와 b인자가 다른지 여부 (deep equal)
  */
-const notEquals: TnotEquals = curry(<A, B>(a: A, b: B): boolean => {
-  const composer = pipe(equals(a), not);
-  const result = composer(b);
-
-  return result;
-});
+const notEquals: TnotEquals = curry(
+  <A, B>(a: A, b: B): boolean => !equals(a, b),
+);
 
 type TremoveByIndex = {
   <R>(index: number | string, targetArray: R[]): R[];
@@ -790,22 +1006,15 @@ type TremoveByIndex = {
  */
 const removeByIndex: TremoveByIndex = curry(
   <TResult>(index: number | string, targetArray: TResult[]): TResult[] => {
-    if (
-      isArray(targetArray) &&
-      pipe(
-        size,
-        curry((index: number | string, sz: number) => {
-          const num = toNumber(index);
-          const isAccesable = isNumber(num) && lte(num, sz);
+    const num = toNumber(index);
 
-          return isAccesable;
-        })(index),
-      )(targetArray)
-    ) {
-      const cloned = cloneDeep(targetArray);
-      cloned.splice(toNumber(index), 1);
+    if (isArray(targetArray) && num <= targetArray.length) {
+      // 구조 공유(structural sharing): 새 배열만 만들고 요소는 원본과 공유한다.
+      // 원본 배열은 변경되지 않는다.
+      const remains = targetArray.slice();
+      remains.splice(num, 1);
 
-      return cloned;
+      return remains;
     }
     return targetArray;
   },
@@ -825,8 +1034,8 @@ function removeLast<T>(target: string | T[]): string | T[] {
     return target.slice(0, -1);
   }
   if (isArray(target)) {
-    // 기존 동작 유지: 요소까지 deep clone 한 새 배열 반환 (immutable)
-    return cloneDeep(target).slice(0, -1);
+    // 새 배열만 만들고 요소는 원본과 공유 (원본 배열은 변경되지 않는다)
+    return target.slice(0, -1);
   }
 
   return target;
@@ -872,6 +1081,8 @@ interface LodashConvertible {
 }
 
 interface IFpMapEx extends LodashMap, LodashConvertible {}
+/** convert 는 호출마다 새 함수를 생성하므로 모듈 로드 시 1회만 수행 */
+const mapUncapped = (map as IFpMapEx).convert({ cap: false });
 
 /**
  * key(index)를 포함한 map
@@ -883,7 +1094,7 @@ const mapWithKey: TmapWithKey = curry(
   <T extends object, R>(
     iteratee: (value: ValueOf<T>, key: KeyOf<T>) => R,
     collection: T,
-  ): R[] => (map as IFpMapEx).convert({ cap: false })(iteratee, collection),
+  ): R[] => mapUncapped(iteratee, collection),
 );
 
 type TforEachWithKey = {
@@ -896,6 +1107,7 @@ type TforEachWithKey = {
   ): <C extends Collection<V>>(collection: C) => C;
 };
 interface IFpForEachEx extends LodashForEach, LodashConvertible {}
+const forEachUncapped = (forEach as IFpForEachEx).convert({ cap: false });
 /**
  * key(index)를 포함한 forEach
  * @param {(v, k) => any} f value, key(또는 index)를 인자로 갖는 callback
@@ -907,7 +1119,7 @@ const forEachWithKey: TforEachWithKey = curry(
     iteratee: (value: ValueOf<T>, key: KeyOf<T>) => boolean | void,
     collection: T,
   ): T =>
-    (forEach as IFpForEachEx).convert({ cap: false })(iteratee, collection),
+    forEachUncapped(iteratee, collection),
 );
 
 type TreduceWithKey = {
@@ -923,6 +1135,7 @@ type TreduceWithKey = {
 };
 
 interface IFpReduceEx extends LodashReduce, LodashConvertible {}
+const reduceUncapped = (reduce as IFpReduceEx).convert({ cap: false });
 
 /**
  * key(index)를 포함한 reduce
@@ -938,7 +1151,7 @@ const reduceWithKey: TreduceWithKey = curry(
     acc: R,
     collection: T,
   ): R =>
-    (reduce as IFpReduceEx).convert({ cap: false })(iteratee, acc, collection),
+    reduceUncapped(iteratee, acc, collection),
 );
 
 /**
@@ -946,9 +1159,12 @@ const reduceWithKey: TreduceWithKey = curry(
  * @param {any} arg 조회 대상
  * @returns {boolean} falsy 타입(0, -0, NaN, false, '')인지 여부
  */
-const isFalsy = <T>(arg: T): boolean => {
-  return isNil(arg) || some(equals(arg), [0, -0, NaN, false, '']);
-};
+const isFalsy = <T>(arg: T): boolean =>
+  isNil(arg) ||
+  (arg as unknown) === 0 ||
+  (arg as unknown) === '' ||
+  (arg as unknown) === false ||
+  Number.isNaN(arg);
 
 /**
  * truthy 타입 인지 여부 조회
@@ -971,9 +1187,9 @@ const getOr = (({ curry, _getOr }) => {
       path: string,
       target: T,
     ) => {
-      return isNil(target) || isNil(get(path, target))
-        ? defaultValue
-        : get(path, target);
+      const value = isNil(target) ? target : get(path, target);
+
+      return isNil(value) ? defaultValue : value;
     },
   );
   return __getOr as typeof _getOr;
@@ -998,7 +1214,12 @@ export default {
   filterAsync,
   reduceAsync,
   findAsync,
+  findIndexAsync,
+  findKeyAsync,
+  someAsync,
+  everyAsync,
   forEachAsync,
+  pipeAsync,
   promisify,
   andThen,
   otherwise,
